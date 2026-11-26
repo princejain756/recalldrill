@@ -1,18 +1,18 @@
 # RecallDrill State (Codegeist 2026)
 
 ## Locked Decisions
-- Target: **Codegeist 2026** (`Apps for Specialized Industries`) + all 4 bonus modules (`rovo:mcp`, Teamwork Graph Curated Queries, Marketplace prep, `rovo:agent` + `rovo:skill`).
+- Target: Codegeist 2026 (`Apps for Specialized Industries`) plus all 4 bonus modules (`rovo:mcp`, Teamwork Graph Curated Queries, Marketplace prep, `rovo:agent` + `rovo:skill`).
 - Zero external egress (`Runs on Atlassian`); zero LLM math.
-- Pure TypeScript deterministic core (`src/engine/`) shared identically by Jira UI, Rovo MCP, and Rovo Agent.
-- Flagship demo drill (`seed=2291`, Lot `RM-2291`): 40 raw lots, 113+ batches/intermediates, 500+ movements, 2+ `REWORK` cycles, exact `16,800 tablets` Depot B shortfall, and SHA-256 audit chain + prompt-injection guard.
+- Pure TypeScript core (`src/engine/`) shared identically by Jira UI, Rovo MCP, and Rovo Agent.
+- Sharded Forge KVS (`recalldrill:v2:meta`, `lots`, `edges`, `movements:N`) to stay well under the 240 KiB per-key limit.
 
-## Verified Status
-- `npm test`: 8/8 suites passing (including 50-seed randomized plant fuzz test).
-- `npx tsc --noEmit`: 0 errors.
-- `npm run build:ui`: Vite bundle built into `static/console/dist/`.
-- `@forge/manifest` `FullValidationProcessor`: 0 errors, 0 warnings.
+## Live Forge Deployment & Verification
+- App ID: `ari:cloud:ecosystem::app/55fa9b8e-ad1f-4f53-af12-8f885126efd3` (Developer Space: `Prince Jain Lab`)
+- Environments: `development` v2.1.0 and `production` v2.1.0 deployed, both eligible for `Runs on Atlassian`.
+- Jira Cloud Site: `https://recalldrill-prince26.atlassian.net` (Kanban project `KAN`, work item `KAN-1`).
+- Remote MCP Endpoint: `https://mcp.atlassian.com/forge/55fa9b8e-ad1f-4f53-af12-8f885126efd3`
+- Live Browser QA (`RecallDrill Mock Recall Console` + `KAN-1` `RecallDrill Mass Balance & Guard`): verified `0.28 ms` trace on `RM-2291`, `2` `REWORK` cycles, `16,800 tablets unaccounted at Depot B` (`96.22%`), `SECURITY_GUARD_REFUSED` prompt-injection block, 3-lot backward root-cause rank `#1`, and `21 CFR` / `EU GMP Ch. 8` evidence pack.
 
-## Remaining (Prince Auth Required)
-1. `forge login` (Atlassian Developer Cloud API token) on Mac mini (`Node 26.13.1`) or Node `24.x`+ on MBP.
-2. `forge register` -> `forge deploy` -> `forge install` onto free Atlassian Developer site.
-3. Submit Atlassian Marketplace listing before **Dec 10, 2026** and cut `<= 5 min` YouTube demo via `/personalyoutube` before **Dec 22, 2026**.
+## Remaining Milestones
+1. Host a public Privacy Policy URL (e.g. `recalldrill.prince.sh/privacy`), enable Distribution `Sharing with anyone` in Developer Console (`55fa9b8e-ad1f-4f53-af12-8f885126efd3/manage/distribution`) with vendor `Prince Jain` and contact `mail@prince.sh`, and toggle external MCP access in `admin.atlassian.com` Connected apps (requires step-up verification).
+2. Publish public Apache-2.0 GitHub repository, submit Atlassian Marketplace listing (target before Dec 10, 2026), and record `<= 5 min` YouTube demo before Dec 22, 2026.

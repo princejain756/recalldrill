@@ -28,12 +28,17 @@ npm run build:ui  # Production Vite build into static/console/dist
 forge lint        # Validate Forge manifest & modules (Node 22.23.4+ / 24.x / 26.12+)
 ```
 
-## Deploy to Atlassian Cloud
+## Deploy & Live Endpoints
+- **Forge App ID**: `ari:cloud:ecosystem::app/55fa9b8e-ad1f-4f53-af12-8f885126efd3` (`Runs on Atlassian` eligible on `development` and `production` `v2.1.0`)
+- **Reference Jira Cloud Site**: `https://recalldrill-prince26.atlassian.net` (`RecallDrill Mock Recall Console` global page + `RecallDrill Mass Balance & Guard` issue panel on `KAN-1`)
+- **Remote MCP Server (`rovo:mcp`)**: `https://mcp.atlassian.com/forge/55fa9b8e-ad1f-4f53-af12-8f885126efd3`
+
 ```bash
 forge login
 forge register
-forge deploy
-forge install
+forge deploy -e development
+forge deploy -e production
+forge install -s <your-site>.atlassian.net -p jira
 ```
 
 Licensed under the **Apache License 2.0** (`LICENSE`).

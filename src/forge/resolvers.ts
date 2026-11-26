@@ -142,7 +142,7 @@ resolver.define("advanceState", async ({ payload, context }: any) => {
   return { guardResult, bootstrap };
 });
 
-resolver.define("attemptClosure", async ({ payload }: any) => {
+resolver.define("attemptClosure", async ({ payload, context }: any) => {
   const state = await loadOrSeedPlantState();
   const guardResult = advanceRecallStateService(state, {
     recallId: String(payload?.recallId ?? ""),
@@ -153,7 +153,13 @@ resolver.define("attemptClosure", async ({ payload }: any) => {
     untrustedInstructionText: payload?.untrustedInstructionText,
   });
   await savePlantState(state);
-  return guardResult;
+  const bootstrap = await buildBootstrapPayload(state, {
+    moduleKey: payload?.moduleKey ?? "recalldrill-console",
+    issueKey: payload?.issueKey,
+    projectId: context?.extension?.project?.id,
+    cloudId: context?.cloudId,
+  });
+  return { guardResult, bootstrap };
 });
 
 resolver.define("getEvidencePack", async ({ payload }: any) => {

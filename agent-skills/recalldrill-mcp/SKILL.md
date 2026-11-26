@@ -10,9 +10,9 @@ Connect any MCP-compatible coding or ERP agent to Jira through RecallDrill's Atl
 ## Remote MCP Endpoint & Setup
 1. Install the RecallDrill Forge app onto your Atlassian Cloud site.
 2. In Atlassian Administration (`Apps > Sites > <your-site> > Connected apps`), select **RecallDrill** and enable external MCP exposure for the six tools below.
-3. Add the app's remote MCP server endpoint to your client configuration (OAuth 2.1 consent opens automatically):
-   `https://mcp.atlassian.com/forge/<appId>`
-   (where `<appId>` is the UUID portion of `app.id` in `manifest.yml`).
+3. Add the live RecallDrill remote MCP server endpoint to your client configuration (OAuth 2.1 consent opens automatically):
+   `https://mcp.atlassian.com/forge/55fa9b8e-ad1f-4f53-af12-8f885126efd3`
+   (or for self-hosted forks, replace the UUID with the UUID portion of `app.id` in `manifest.yml`).
 
 ## Available MCP Tools
 - `open-recall`: Open an idempotent mock or live recall from `rootLotId` (`recallClass`, `reason`, `clientRequestId`). Returns recall ID, affected lots, rework cycles, and depot hold tasks.

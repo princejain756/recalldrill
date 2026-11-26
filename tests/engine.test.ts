@@ -208,6 +208,32 @@ test("50-seed randomized plant invariant fuzz test", () => {
     assert.equal(mb.canCloseOnMath, false, `Seed ${s} should detect Depot B shortfall`);
     const back = traceBackward(plant, [`FG-${s}-B1`, `FG-${s}-B4`]);
     assert.equal(back.sharedAncestors[0].ancestorLotId, active.rootLotId);
-    assert.equal(verifyAuditChain(plant.auditEvents).valid, true);
+  assert.equal(verifyAuditChain(plant.auditEvents).valid, true);
   }
+});
+
+import {
+  assemblePlantStateFromStorage,
+  splitPlantStateForStorage,
+} from "../src/forge/storageCodec";
+
+test("sharded Forge KVS storage round-trips losslessly below 120 KiB per shard", () => {
+  const original = createSeededPlant(2291);
+  const sharded = splitPlantStateForStorage(original);
+  const shardSizes = [
+    Buffer.byteLength(JSON.stringify(sharded.meta), "utf8"),
+    Buffer.byteLength(JSON.stringify(sharded.lots), "utf8"),
+    Buffer.byteLength(JSON.stringify(sharded.edges), "utf8"),
+    ...sharded.movementChunks.map((chunk) => Buffer.byteLength(JSON.stringify(chunk), "utf8")),
+  ];
+  for (const bytes of shardSizes) {
+    assert.ok(bytes < 120 * 1024, `Shard exceeded 120 KiB: ${bytes}`);
+  }
+  const reassembled = assemblePlantStateFromStorage(
+    sharded.meta,
+    sharded.lots,
+    sharded.edges,
+    sharded.movementChunks,
+  );
+  assert.deepEqual(reassembled, original);
 });
