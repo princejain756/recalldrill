@@ -5,6 +5,7 @@ import {
   importCsvService,
   massBalanceService,
   openRecallService,
+  recordMovementService,
   seedPlantService,
   traceBackwardService,
   traceForwardService,
@@ -12,12 +13,21 @@ import {
 } from "../engine/service";
 import { loadOrSeedPlantState, savePlantState } from "./storage";
 import { fetchLotContextFromTeamworkGraph } from "./teamworkGraph";
-import { enqueueHoldFanout } from "./triggers";
-import type { PlantState } from "../engine/types";
+import { enqueueHoldFanout, syncHoldIssuesInJira } from "./triggers";
+import type { PlantState, Unit } from "../engine/types";
 
 const resolver = new Resolver();
 
-async function buildBootstrapPayload(state: PlantState, meta: { moduleKey?: string; issueKey?: string; projectId?: string; cloudId?: string }) {
+async function buildBootstrapPayload(
+  state: PlantState,
+  meta: {
+    moduleKey?: string;
+    issueKey?: string;
+    projectId?: string;
+    cloudId?: string;
+    siteUrl?: string;
+  },
+) {
   const recalls = Object.values(state.recalls);
   const activeRecall = recalls[0] ?? null;
   const rootLotId = activeRecall?.rootLotId ?? Object.keys(state.lots)[0];
@@ -50,6 +60,7 @@ async function buildBootstrapPayload(state: PlantState, meta: { moduleKey?: stri
   return {
     moduleKey: meta.moduleKey ?? "recalldrill-console",
     issueKey: meta.issueKey,
+    siteUrl: meta.siteUrl,
     seed: state.seed,
     facilityName: state.facilityName,
     lotIds: allLots.map((l) => l.lotId),
@@ -71,6 +82,7 @@ resolver.define("bootstrap", async ({ payload, context }: any) => {
     issueKey: payload?.issueKey,
     projectId: context?.extension?.project?.id,
     cloudId: context?.cloudId,
+    siteUrl: context?.siteUrl,
   });
 });
 
@@ -190,8 +202,75 @@ resolver.define("importCsv", async ({ payload, context }: any) => {
     moduleKey: "recalldrill-console",
     projectId: context?.extension?.project?.id,
     cloudId: context?.cloudId,
+    siteUrl: context?.siteUrl,
   });
   return { bootstrap };
+});
+
+resolver.define("fanOutHoldIssues", async ({ payload, context }: any) => {
+  const state = await loadOrSeedPlantState();
+  const recallId = String(payload?.recallId ?? Object.keys(state.recalls)[0] ?? "");
+  if (!recallId || !state.recalls[recallId]) {
+    throw new Error(`Recall not found: ${recallId}`);
+  }
+  const syncResult = await syncHoldIssuesInJira(
+    state,
+    recallId,
+    context?.extension?.project?.key,
+    3,
+  );
+  await enqueueHoldFanout(recallId, syncResult.projectKey || context?.extension?.project?.key);
+  const bootstrap = await buildBootstrapPayload(state, {
+    moduleKey: payload?.moduleKey ?? "recalldrill-console",
+    issueKey: payload?.issueKey,
+    projectId: context?.extension?.project?.id,
+    cloudId: context?.cloudId,
+    siteUrl: context?.siteUrl,
+  });
+  return {
+    createdKeys: syncResult.createdKeys,
+    projectKey: syncResult.projectKey,
+    bootstrap,
+  };
+});
+
+resolver.define("recordQuarantineScan", async ({ payload, context }: any) => {
+  const state = await loadOrSeedPlantState();
+  const recallId = String(payload?.recallId ?? Object.keys(state.recalls)[0] ?? "");
+  const lotId = String(payload?.lotId ?? "").trim();
+  const location = String(payload?.location ?? "Depot B").trim();
+  const quantity = Number(payload?.quantity ?? 0);
+  const unit = String(payload?.unit ?? "tablets") as Unit;
+  const clientRequestId =
+    payload?.clientRequestId
+      ? String(payload.clientRequestId)
+      : `quarantine-scan:${recallId}:${lotId}:${location}`;
+
+  const res = recordMovementService(state, {
+    clientRequestId,
+    lotId,
+    movementType: "QUARANTINED",
+    quantity,
+    unit,
+    location,
+    note: `Quarantine scan confirmed at ${location} via RecallDrill console`,
+    actor: "jira-qa-console",
+  });
+  if (!res.deduplicated) {
+    await savePlantState(res.state);
+  }
+  const bootstrap = await buildBootstrapPayload(res.state, {
+    moduleKey: payload?.moduleKey ?? "recalldrill-console",
+    issueKey: payload?.issueKey,
+    projectId: context?.extension?.project?.id,
+    cloudId: context?.cloudId,
+    siteUrl: context?.siteUrl,
+  });
+  return {
+    deduplicated: res.deduplicated,
+    movement: res.movement,
+    bootstrap,
+  };
 });
 
 export const resolverHandler = resolver.getDefinitions();

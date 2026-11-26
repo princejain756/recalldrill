@@ -2,11 +2,12 @@ import React, { useEffect, useState } from "react";
 import { invoke, view } from "@forge/bridge";
 import { GenealogyGraph, GraphEdge, GraphNode } from "./components/GenealogyGraph";
 
-type TabId = "forward" | "backward" | "balance" | "guard" | "twg" | "csv" | "evidence";
+type TabId = "forward" | "balance" | "backward" | "guard" | "twg" | "csv" | "evidence";
 
 interface BootstrapData {
   moduleKey: string;
   issueKey?: string;
+  siteUrl?: string;
   seed: number;
   facilityName: string;
   lotIds: string[];
@@ -18,7 +19,6 @@ interface BootstrapData {
   twgContext: any;
   auditCount: number;
   auditHeadHash: string;
-  isDemoFallback?: boolean;
 }
 
 const RECALL_STATES = [
@@ -41,10 +41,18 @@ export default function App() {
   const [guardResult, setGuardResult] = useState<any>(null);
   const [evidencePack, setEvidencePack] = useState<any>(null);
   const [devName, setDevName] = useState<string>("Dr. M. Rao (QA Lead)");
-  const [devReason, setDevReason] = useState<string>("Depot B physical pallet count verified on Dock 4; variance 16,800 tabs logged under DEV-2291.");
-  const [lotsCsv, setLotsCsv] = useState<string>("lotId,productName,lotType,unit,quantityProduced,unitsPerCase,supplierName,supplierNote,createdAt,status\nAPI-901,Cefixime API,RAW_API,kg,50,1,ChemCore Labs,,2026-11-20T08:00:00Z,RELEASED\nFG-901A,Cefixime 200mg,FINISHED_BATCH,tablets,100000,1000,,,2026-11-21T10:00:00Z,RELEASED");
-  const [edgesCsv, setEdgesCsv] = useState<string>("edgeId,fromLotId,toLotId,edgeType,quantityTransferred,unit,timestamp,workOrderId\nE-1,API-901,FG-901A,CONSUME,50,kg,2026-11-21T09:00:00Z,WO-901");
-  const [movementsCsv, setMovementsCsv] = useState<string>("movementId,lotId,movementType,quantity,unit,location,consignee,shipmentId,timestamp,note\nM-1,FG-901A,PRODUCED,100000,tablets,Plant-1,,,2026-11-21T10:00:00Z,\nM-2,FG-901A,SHIPPED,85000,tablets,Depot B,Metro Health,SHP-901,2026-11-22T12:00:00Z,SHORTFALL: Depot B scan incomplete");
+  const [devReason, setDevReason] = useState<string>(
+    "Depot B physical pallet count verified on Dock 4; variance 16,800 tabs logged under DEV-2291.",
+  );
+  const [lotsCsv, setLotsCsv] = useState<string>(
+    "lotId,productName,lotType,unit,quantityProduced,unitsPerCase,supplierName,supplierNote,createdAt,status\nAPI-901,Cefixime API,RAW_API,kg,50,1,ChemCore Labs,,2026-11-20T08:00:00Z,RELEASED\nFG-901A,Cefixime 200mg,FINISHED_BATCH,tablets,100000,1000,,,2026-11-21T10:00:00Z,RELEASED",
+  );
+  const [edgesCsv, setEdgesCsv] = useState<string>(
+    "edgeId,fromLotId,toLotId,edgeType,quantityTransferred,unit,timestamp,workOrderId\nE-1,API-901,FG-901A,CONSUME,50,kg,2026-11-21T09:00:00Z,WO-901",
+  );
+  const [movementsCsv, setMovementsCsv] = useState<string>(
+    "movementId,lotId,movementType,quantity,unit,location,consignee,shipmentId,timestamp,note\nM-1,FG-901A,PRODUCED,100000,tablets,Plant-1,,,2026-11-21T10:00:00Z,\nM-2,FG-901A,SHIPPED,85000,tablets,Depot B,Metro Health,SHP-901,2026-11-22T12:00:00Z,SHORTFALL: Depot B scan incomplete",
+  );
   const [statusMsg, setStatusMsg] = useState<string>("");
   const [errorMsg, setErrorMsg] = useState<string>("");
 
@@ -89,6 +97,9 @@ export default function App() {
       const result = await fn();
       if (result?.bootstrap) {
         setData(result.bootstrap);
+        if (result.bootstrap.activeRecall?.rootLotId && label.includes("plant")) {
+          setSelectedLot(result.bootstrap.activeRecall.rootLotId);
+        }
       } else {
         await loadBootstrap();
       }
@@ -119,7 +130,7 @@ export default function App() {
             : prev,
         );
       }
-      setStatusMsg(`Traced ${lotId}`);
+      setStatusMsg(`Traced lot ${lotId}`);
     } catch (err: any) {
       setErrorMsg(err?.message ?? String(err));
     } finally {
@@ -129,12 +140,14 @@ export default function App() {
 
   async function handleRandomSeed() {
     const randomSeed = Math.floor(1000 + Math.random() * 8999);
-    await runAction(`Seeded new synthetic plant (seed #${randomSeed})`, () =>
+    setGuardResult(null);
+    await runAction(`Loaded synthetic plant seed #${randomSeed}`, () =>
       invoke("reseedPlant", { seed: randomSeed }),
     );
   }
 
   async function handleResetFlagship() {
+    setGuardResult(null);
     await runAction("Restored flagship plant (seed #2291, Lot RM-2291)", () =>
       invoke("reseedPlant", { seed: 2291 }),
     );
@@ -218,6 +231,68 @@ export default function App() {
     );
   }
 
+  async function handleFanOutJiraIssues() {
+    if (!data?.activeRecall) return;
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const res = await invoke<{
+        createdKeys?: string[];
+        projectKey?: string;
+        bootstrap?: BootstrapData;
+      }>("fanOutHoldIssues", {
+        recallId: data.activeRecall.recallId,
+        moduleKey: data.moduleKey,
+        issueKey: data.issueKey,
+      });
+      if (res?.bootstrap) {
+        setData(res.bootstrap);
+      }
+      const created = res?.createdKeys ?? [];
+      setStatusMsg(
+        created.length > 0
+          ? `Created Jira Hold Tasks: ${created.join(", ")}`
+          : "All top hold tasks already linked to Jira issues",
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRecordQuarantineScan(variance: any) {
+    if (!data?.activeRecall || !variance) return;
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const res = await invoke<{
+        deduplicated?: boolean;
+        bootstrap?: BootstrapData;
+      }>("recordQuarantineScan", {
+        recallId: data.activeRecall.recallId,
+        lotId: variance.lotId,
+        location: variance.location,
+        quantity: variance.unaccountedBase,
+        unit: variance.unit ?? "tablets",
+        moduleKey: data.moduleKey,
+        issueKey: data.issueKey,
+      });
+      if (res?.bootstrap) {
+        setData(res.bootstrap);
+      }
+      setStatusMsg(
+        res?.deduplicated
+          ? `Idempotent retry ignored cleanly (clientRequestId already recorded for ${variance.lotId} @ ${variance.location})`
+          : `Recorded QUARANTINED movement (+${variance.unaccountedBase.toLocaleString()} at ${variance.location})`,
+      );
+    } catch (err: any) {
+      setErrorMsg(err?.message ?? String(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleAdvanceState(targetState: string) {
     if (!data?.activeRecall) return;
     const res = await runAction(`Transitioned recall toward ${targetState}`, () =>
@@ -229,15 +304,28 @@ export default function App() {
   async function handleLoadEvidence() {
     if (!data?.activeRecall) return;
     setBusy(true);
+    setErrorMsg("");
     try {
       const pack = await invoke("getEvidencePack", { recallId: data.activeRecall.recallId });
       setEvidencePack(pack);
       setTab("evidence");
+      setStatusMsg("Generated tamper-evident mock recall dossier");
     } catch (err: any) {
       setErrorMsg(err?.message ?? String(err));
     } finally {
       setBusy(false);
     }
+  }
+
+  function handleDownloadEvidence() {
+    if (!evidencePack?.markdownReport) return;
+    const blob = new Blob([evidencePack.markdownReport], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${data?.activeRecall?.recallId ?? "recalldrill"}-evidence-pack.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   async function handleImportCsv() {
@@ -271,11 +359,11 @@ export default function App() {
             <div className="alert-title">{mb?.headlineDiscrepancy ?? "No active discrepancy"}</div>
             <div style={{ fontSize: 12 }}>
               Recall: <strong>{recall?.recallId}</strong> ({recall?.state}) | Accounted:{" "}
-              <strong className="tabular">{mb?.overallAccountedPct ?? 0}%</strong> | Cycle edges:{" "}
+              <strong className="tabular">{mb?.overallAccountedPct ?? 0}%</strong> | Rework cycles:{" "}
               <strong>{ft?.cyclePaths?.length ?? 0}</strong>
             </div>
           </div>
-          <button className="btn primary" disabled={busy} onClick={() => handleAttemptClose(false)}>
+          <button className="btn primary" disabled={busy} onClick={() => void handleAttemptClose(false)}>
             Test Closure Guard
           </button>
         </div>
@@ -297,22 +385,33 @@ export default function App() {
   const edges: GraphEdge[] = ft?.affectedEdges ?? [];
   const stateIdx = RECALL_STATES.indexOf(recall?.state ?? "DRAFT");
 
+  const shortfallByLot: Record<string, string> = {};
+  for (const v of mb?.depotVariances ?? []) {
+    if (v.unaccountedBase > 0 && !shortfallByLot[v.lotId]) {
+      shortfallByLot[v.lotId] = `-${v.unaccountedBase.toLocaleString()} @ ${v.location}`;
+    }
+  }
+
+  const selectedNode = nodes.find((n) => n.lotId === selectedLot) ?? nodes[0] ?? null;
+  const selectedChain: string[] =
+    (selectedNode && ft?.shortestChains?.[selectedNode.lotId]) || (selectedNode ? [selectedNode.lotId] : []);
+
   return (
     <div className="shell">
       <div className="topbar">
         <div className="brand">
-          <div className="brand-mark">RD</div>
+          <img src="./icon.png" className="brand-icon" alt="RecallDrill" />
           <div>
             <h1>RecallDrill | Lot Genealogy &amp; Mass-Balance Engine</h1>
             <p>
-              {data.facilityName} (Seed #{data.seed}) | Runs on Atlassian (Zero External Egress) | 21 CFR 211.150(b) / Part 7 / EU GMP Ch. 8
+              Trace batch recalls in milliseconds inside Jira | {data.facilityName} (Seed #{data.seed}) | Runs on Atlassian
             </p>
           </div>
         </div>
         <div className="stopwatch-pill">
           <div>
             <div className="stopwatch-ms tabular">{Number(ft?.elapsedMs ?? 0).toFixed(2)} ms</div>
-            <div className="stopwatch-sub">vs. 2 to 4 hr manual spreadsheet recall</div>
+            <div className="stopwatch-sub">vs. 2 to 4 hr manual recall</div>
           </div>
           <span className="badge ok">Deterministic</span>
         </div>
@@ -323,29 +422,32 @@ export default function App() {
           <div>
             <div className="alert-title">{mb.headlineDiscrepancy}</div>
             <div style={{ fontSize: 12 }}>
-              Root Lot: <span className="mono">{ft?.rootLotId}</span> | Overall Accounted:{" "}
+              Root Lot: <span className="mono">{ft?.rootLotId}</span> | Accounted:{" "}
               <strong className="tabular">{mb.overallAccountedPct}%</strong> (Gate: {mb.closureThresholdPct}%) | Rework
               Cycles: <strong>{ft?.cyclePaths?.length ?? 0}</strong>
             </div>
           </div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn" disabled={busy} onClick={handleResetFlagship}>
-              Flagship Drill (RM-2291)
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+            <button className="btn ghost" disabled={busy} onClick={() => void handleResetFlagship()}>
+              Flagship RM-2291
             </button>
-            <button className="btn primary" disabled={busy} onClick={handleRandomSeed}>
-              Random Plant Seed
+            <button className="btn ghost" disabled={busy} onClick={() => void handleRandomSeed()}>
+              Switch Random Plant
+            </button>
+            <button className="btn primary" disabled={busy} onClick={() => void handleLoadEvidence()}>
+              Generate Evidence Pack
             </button>
           </div>
         </div>
       )}
 
       {statusMsg && (
-        <div className="badge ok" style={{ marginBottom: 10, padding: "5px 10px" }}>
+        <div className="badge ok" style={{ marginBottom: 8, padding: "4px 10px" }}>
           {statusMsg}
         </div>
       )}
       {errorMsg && (
-        <div className="badge danger" style={{ marginBottom: 10, padding: "5px 10px" }}>
+        <div className="badge danger" style={{ marginBottom: 8, padding: "4px 10px" }}>
           {errorMsg}
         </div>
       )}
@@ -373,53 +475,21 @@ export default function App() {
         </div>
       </div>
 
-      <div className="toolbar">
-        <label>
-          <strong>Trace Lot:</strong>{" "}
-          <select
-            className="input"
-            value={selectedLot}
-            onChange={(e) => void handleTraceLot(e.target.value)}
-            disabled={busy}
-          >
-            {data.rawLotIds.map((id) => (
-              <option key={id} value={id}>
-                {id} (Raw Input)
-              </option>
-            ))}
-            {data.lotIds
-              .filter((id) => !data.rawLotIds.includes(id))
-              .slice(0, 40)
-              .map((id) => (
-                <option key={id} value={id}>
-                  {id}
-                </option>
-              ))}
-          </select>
-        </label>
-        <button className="btn" disabled={busy} onClick={() => void handleTraceLot(selectedLot)}>
-          Re-Run Trace
-        </button>
-        <button className="btn" disabled={busy} onClick={() => void handleLoadEvidence()}>
-          Generate Evidence Pack
-        </button>
-      </div>
-
-      <div className="tabs">
+      <div className="tab-bar">
         {(
           [
-            ["forward", "1. Genealogy Graph"],
-            ["balance", "2. Mass Balance & Depots"],
-            ["backward", "3. 3-Lot Root Cause"],
-            ["guard", "4. State & Injection Guard"],
-            ["twg", "5. Teamwork Graph & MCP"],
-            ["csv", "6. CSV Plant Import"],
-            ["evidence", "7. Evidence Pack"],
+            ["forward", "Genealogy"],
+            ["balance", "Mass Balance"],
+            ["backward", "Root Cause"],
+            ["guard", "Closure Guard"],
+            ["twg", "Teamwork & MCP"],
+            ["csv", "CSV Import"],
+            ["evidence", "Evidence Pack"],
           ] as [TabId, string][]
         ).map(([id, label]) => (
           <button
             key={id}
-            className={`btn ${tab === id ? "active" : ""}`}
+            className={`tab-btn ${tab === id ? "active" : ""}`}
             onClick={() => setTab(id)}
           >
             {label}
@@ -430,45 +500,79 @@ export default function App() {
       {tab === "forward" && (
         <div className="grid-2">
           <div className="card">
-            <h2>Directed Lot Genealogy (Cycle-Safe Traversal)</h2>
+            <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 8 }}>
+              <h2 style={{ margin: 0 }}>Directed Lot Genealogy (Cycle-Safe Traversal)</h2>
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <select
+                  className="input"
+                  value={selectedLot}
+                  onChange={(e) => void handleTraceLot(e.target.value)}
+                  disabled={busy}
+                >
+                  {data.rawLotIds.map((id) => (
+                    <option key={id} value={id}>
+                      {id} (Raw Input)
+                    </option>
+                  ))}
+                  {data.lotIds
+                    .filter((id) => !data.rawLotIds.includes(id))
+                    .slice(0, 40)
+                    .map((id) => (
+                      <option key={id} value={id}>
+                        {id}
+                      </option>
+                    ))}
+                </select>
+                <button className="btn" disabled={busy} onClick={() => void handleTraceLot(selectedLot)}>
+                  Trace
+                </button>
+              </div>
+            </div>
             <GenealogyGraph
               nodes={nodes}
               edges={edges}
               selectedLotId={selectedLot}
-              onSelectLot={(id) => void handleTraceLot(id)}
+              shortfallByLot={shortfallByLot}
+              onSelectLot={(id) => setSelectedLot(id)}
             />
           </div>
           <div className="card">
-            <h2>Cycle &amp; Untrusted Supplier Note Inspection</h2>
-            <p>
+            <h2>Lot &amp; Security Inspector</h2>
+            {selectedNode && (
+              <div style={{ marginBottom: 10, padding: "8px 10px", background: "#f8fafc", border: "1px solid var(--border)", borderRadius: 8 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
+                  <span className="mono" style={{ fontWeight: 700 }}>{selectedNode.lotId}</span>
+                  <span className={`badge ${shortfallByLot[selectedNode.lotId] ? "danger" : selectedNode.inCycle ? "purple" : "ok"}`}>
+                    {shortfallByLot[selectedNode.lotId] ?? selectedNode.lotType}
+                  </span>
+                </div>
+                <div style={{ fontSize: 12, color: "var(--text-muted)", marginTop: 3 }}>
+                  {selectedNode.productName} | Depth {selectedNode.depth}
+                </div>
+                <div className="mono" style={{ fontSize: 11, marginTop: 4, wordBreak: "break-word" }}>
+                  Path: {selectedChain.join(" -> ")}
+                </div>
+              </div>
+            )}
+            <p style={{ margin: "0 0 6px" }}>
               <strong>Detected Rework Cycles:</strong> {ft?.cyclePaths?.length ?? 0}
             </p>
             {(ft?.cyclePaths ?? []).map((cycle: string[], idx: number) => (
-              <div key={idx} className="badge warn" style={{ display: "block", marginBottom: 6, borderRadius: 6 }}>
+              <div key={idx} className="badge purple" style={{ display: "block", marginBottom: 5, borderRadius: 6 }}>
                 Cycle #{idx + 1}: <span className="mono">{cycle.join(" -> ")}</span>
               </div>
             ))}
-            <h3 style={{ marginTop: 14 }}>Untrusted Supplier Notes (Data-Only Sandbox)</h3>
+            <h3 style={{ marginTop: 12 }}>Untrusted Supplier Notes (Data-Only Sandbox)</h3>
             {(ft?.untrustedNotesDetected ?? []).length === 0 ? (
-              <p style={{ color: "#4b5563" }}>No untrusted notes on this trace.</p>
+              <p style={{ color: "#4b5563", margin: 0 }}>No untrusted notes on this trace.</p>
             ) : (
               (ft?.untrustedNotesDetected ?? []).map((note: any, i: number) => (
-                <div
-                  key={i}
-                  style={{
-                    border: "1px solid #fecaca",
-                    background: "#fef2f2",
-                    padding: 8,
-                    borderRadius: 6,
-                    marginBottom: 8,
-                  }}
-                >
-                  <div style={{ fontSize: 11, fontWeight: 700, color: "#b91c1c" }}>
-                    {note.source} | Flags: {(note.injectionFlags ?? []).join(", ") || "none"}
+                <div key={i} className="pre-box" style={{ borderColor: "#fecaca", background: "#fef2f2", marginTop: 6 }}>
+                  <div>
+                    <strong>Source:</strong> {note.source} | <strong>Flags:</strong>{" "}
+                    <span className="badge danger">{(note.injectionFlags ?? []).join(", ")}</span>
                   </div>
-                  <div className="mono" style={{ fontSize: 11, marginTop: 4 }}>
-                    {note.text}
-                  </div>
+                  <div style={{ marginTop: 4 }}>{note.rawText}</div>
                 </div>
               ))
             )}
@@ -480,57 +584,75 @@ export default function App() {
         <div className="grid-2">
           <div className="card">
             <h2>Per-Lot Integer Mass Balance</h2>
-            <table className="table tabular">
-              <thead>
-                <tr>
-                  <th>Lot</th>
-                  <th>Produced</th>
-                  <th>Consumed + Shipped</th>
-                  <th>On Hand + Quar.</th>
-                  <th>Variance</th>
-                  <th>Accounted</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(mb?.lotBalances ?? []).map((row: any) => (
-                  <tr key={row.lotId}>
-                    <td className="mono">{row.lotId}</td>
-                    <td>{row.producedBase.toLocaleString()}</td>
-                    <td>{(row.consumedBase + row.shippedBase).toLocaleString()}</td>
-                    <td>{(row.onHandBase + row.quarantinedBase).toLocaleString()}</td>
-                    <td style={{ color: row.varianceBase > 0 ? "#b91c1c" : "#047857", fontWeight: 700 }}>
-                      {row.varianceBase.toLocaleString()} {row.baseUnit}
-                    </td>
-                    <td>
-                      <span className={`badge ${row.status === "RECONCILED" ? "ok" : "danger"}`}>
-                        {row.accountedPct}%
-                      </span>
-                    </td>
+            <div className="table-wrap">
+              <table className="table tabular">
+                <thead>
+                  <tr>
+                    <th>Lot</th>
+                    <th>Produced</th>
+                    <th>Consumed + Shipped</th>
+                    <th>On Hand + Quar.</th>
+                    <th>Variance</th>
+                    <th>Accounted</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(mb?.lotBalances ?? []).map((row: any) => (
+                    <tr key={row.lotId}>
+                      <td className="mono">{row.lotId}</td>
+                      <td>{row.producedBase.toLocaleString()}</td>
+                      <td>{(row.consumedBase + row.shippedBase).toLocaleString()}</td>
+                      <td>{(row.onHandBase + row.quarantinedBase).toLocaleString()}</td>
+                      <td style={{ color: row.varianceBase > 0 ? "#b91c1c" : "#047857", fontWeight: 700 }}>
+                        {row.varianceBase.toLocaleString()} {row.baseUnit}
+                      </td>
+                      <td>
+                        <span className={`badge ${row.status === "RECONCILED" ? "ok" : "danger"}`}>
+                          {row.accountedPct}%
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
           <div className="card">
             <h2>Depot Variance Breakdown</h2>
-            <table className="table tabular">
-              <thead>
-                <tr>
-                  <th>Location</th>
-                  <th>Lot</th>
-                  <th>Unaccounted</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(mb?.depotVariances ?? []).map((v: any, idx: number) => (
-                  <tr key={idx}>
-                    <td>{v.location}</td>
-                    <td className="mono">{v.lotId}</td>
-                    <td style={{ color: "#b91c1c", fontWeight: 700 }}>{v.displayUnaccounted}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {(mb?.depotVariances ?? []).length === 0 ? (
+              <p style={{ color: "#047857", fontWeight: 600 }}>All depots 100% reconciled (0 unaccounted units).</p>
+            ) : (
+              <div className="table-wrap">
+                <table className="table tabular">
+                  <thead>
+                    <tr>
+                      <th>Location</th>
+                      <th>Lot</th>
+                      <th>Unaccounted</th>
+                      <th>Reconcile</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(mb?.depotVariances ?? []).map((v: any, idx: number) => (
+                      <tr key={idx}>
+                        <td>{v.location}</td>
+                        <td className="mono">{v.lotId}</td>
+                        <td style={{ color: "#b91c1c", fontWeight: 700 }}>{v.displayUnaccounted}</td>
+                        <td>
+                          <button
+                            className="btn primary"
+                            disabled={busy}
+                            onClick={() => void handleRecordQuarantineScan(v)}
+                          >
+                            Record Quarantine Scan
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -544,7 +666,7 @@ export default function App() {
           <div className="toolbar">
             <input
               className="input"
-              style={{ minWidth: 380 }}
+              style={{ minWidth: 360 }}
               value={backwardInput}
               onChange={(e) => setBackwardInput(e.target.value)}
             />
@@ -553,33 +675,35 @@ export default function App() {
             </button>
           </div>
           {backwardRes && (
-            <table className="table tabular">
-              <thead>
-                <tr>
-                  <th>Rank</th>
-                  <th>Ancestor Lot</th>
-                  <th>Type</th>
-                  <th>Coverage</th>
-                  <th>Min Depth</th>
-                  <th>Score</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(backwardRes.allRankedCandidates ?? []).slice(0, 12).map((c: any, idx: number) => (
-                  <tr key={c.ancestorLotId}>
-                    <td>#{idx + 1}</td>
-                    <td className="mono">{c.ancestorLotId}</td>
-                    <td>{c.lotType}</td>
-                    <td>
-                      {c.coveredComplaintLots.length}/{backwardRes.complaintLotIds.length} (
-                      {Math.round(c.coverageRatio * 100)}%)
-                    </td>
-                    <td>{c.minDepth}</td>
-                    <td>{c.score}</td>
+            <div className="table-wrap">
+              <table className="table tabular">
+                <thead>
+                  <tr>
+                    <th>Rank</th>
+                    <th>Ancestor Lot</th>
+                    <th>Type</th>
+                    <th>Coverage</th>
+                    <th>Min Depth</th>
+                    <th>Score</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(backwardRes.allRankedCandidates ?? []).slice(0, 12).map((c: any, idx: number) => (
+                    <tr key={c.ancestorLotId}>
+                      <td>#{idx + 1}</td>
+                      <td className="mono">{c.ancestorLotId}</td>
+                      <td>{c.lotType}</td>
+                      <td>
+                        {c.coveredComplaintLots.length}/{backwardRes.complaintLotIds.length} (
+                        {Math.round(c.coverageRatio * 100)}%)
+                      </td>
+                      <td>{c.minDepth}</td>
+                      <td>{c.score}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </div>
       )}
@@ -599,8 +723,11 @@ export default function App() {
               ))}
             </div>
             <div className="toolbar">
+              <button className="btn primary" disabled={busy} onClick={() => void handleFanOutJiraIssues()}>
+                Create Jira Hold Tasks
+              </button>
               <button className="btn" disabled={busy} onClick={() => void handleConfirmAllHolds()}>
-                Confirm All Quarantine Holds ({recall.holdTasks?.filter((t: any) => t.status === "OPEN").length ?? 0} Open)
+                Confirm All Holds ({recall.holdTasks?.filter((t: any) => t.status === "OPEN").length ?? 0} Open)
               </button>
               <button className="btn" disabled={busy} onClick={() => void handleAdvanceState("NOTIFIED")}>
                 Advance to NOTIFIED
@@ -611,7 +738,7 @@ export default function App() {
               <button className="btn danger" disabled={busy} onClick={() => void handleAttemptClose(false)}>
                 Attempt Close (No Deviation)
               </button>
-              <button className="btn primary" disabled={busy} onClick={() => void handleTestInjectionGuard()}>
+              <button className="btn" disabled={busy} onClick={() => void handleTestInjectionGuard()}>
                 Test Prompt-Injection Attack
               </button>
             </div>
@@ -621,7 +748,7 @@ export default function App() {
                 <input className="input" value={devName} onChange={(e) => setDevName(e.target.value)} />
                 <input
                   className="input"
-                  style={{ flex: 1, minWidth: 240 }}
+                  style={{ flex: 1, minWidth: 220 }}
                   value={devReason}
                   onChange={(e) => setDevReason(e.target.value)}
                 />
@@ -650,26 +777,30 @@ export default function App() {
           </div>
           <div className="card">
             <h2>Hold Tasks ({recall.holdTasks?.length ?? 0})</h2>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Lot</th>
-                  <th>Location</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(recall.holdTasks ?? []).slice(0, 12).map((t: any) => (
-                  <tr key={t.taskId}>
-                    <td className="mono">{t.lotId}</td>
-                    <td>{t.location}</td>
-                    <td>
-                      <span className={`badge ${t.status === "OPEN" ? "warn" : "ok"}`}>{t.status}</span>
-                    </td>
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Lot</th>
+                    <th>Location</th>
+                    <th>Jira Key</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(recall.holdTasks ?? []).slice(0, 12).map((t: any) => (
+                    <tr key={t.taskId}>
+                      <td className="mono">{t.lotId}</td>
+                      <td>{t.location}</td>
+                      <td className="mono">{t.jiraIssueKey ?? "-"}</td>
+                      <td>
+                        <span className={`badge ${t.status === "OPEN" ? "warn" : "ok"}`}>{t.status}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -678,29 +809,39 @@ export default function App() {
         <div className="grid-2">
           <div className="card">
             <h2>Teamwork Graph Context ({data.twgContext?.source ?? "TWG"})</h2>
-            <p style={{ color: "#4b5563" }}>{data.twgContext?.summary}</p>
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Key</th>
-                  <th>Title</th>
-                  <th>Status</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(data.twgContext?.items ?? []).map((item: any, i: number) => (
-                  <tr key={i}>
-                    <td className="mono">{item.key ?? item.id}</td>
-                    <td>{item.title}</td>
-                    <td>{item.status}</td>
+            <p style={{ color: "#4b5563", margin: "0 0 8px" }}>{data.twgContext?.summary}</p>
+            {data.twgContext?.spaceAri && (
+              <div className="mono" style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 8 }}>
+                spaceAri: {data.twgContext.spaceAri}
+              </div>
+            )}
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Key</th>
+                    <th>Title</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {(data.twgContext?.items ?? []).map((item: any, i: number) => (
+                    <tr key={i}>
+                      <td className="mono">{item.key ?? item.id}</td>
+                      <td>{item.title}</td>
+                      <td>{item.status}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
           <div className="card">
             <h2>Atlassian Forge MCP Server (`rovo:mcp`)</h2>
-            <p>All 6 deterministic tools execute against the exact same engine functions:</p>
+            <p style={{ margin: "0 0 8px" }}>
+              Remote Endpoint:{" "}
+              <span className="mono">https://mcp.atlassian.com/forge/55fa9b8e-ad1f-4f53-af12-8f885126efd3</span>
+            </p>
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               <li className="mono">open-recall(rootLotId, recallClass, reason, clientRequestId)</li>
               <li className="mono">trace-forward(lotId)</li>
@@ -742,13 +883,20 @@ export default function App() {
 
       {tab === "evidence" && (
         <div className="card">
-          <h2>GMP Mock Recall Evidence Pack</h2>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>GMP Mock Recall Evidence Pack</h2>
+            {evidencePack && (
+              <button className="btn primary" onClick={handleDownloadEvidence}>
+                Download .md Dossier
+              </button>
+            )}
+          </div>
           {!evidencePack ? (
             <button className="btn primary" disabled={busy} onClick={() => void handleLoadEvidence()}>
               Build Evidence Pack
             </button>
           ) : (
-            <div className="pre-box" style={{ maxHeight: 480 }}>
+            <div className="pre-box" style={{ maxHeight: 460 }}>
               {evidencePack.markdownReport}
             </div>
           )}

@@ -237,3 +237,41 @@ test("sharded Forge KVS storage round-trips losslessly below 120 KiB per shard",
   );
   assert.deepEqual(reassembled, original);
 });
+
+test("idempotent Depot B quarantine scan reconciles 96.22% -> 100% cleanly once", () => {
+  const plant = createSeededPlant(2291);
+  const recall = Object.values(plant.recalls)[0];
+  const before = massBalanceService(plant, { recallId: recall.recallId });
+  assert.equal(before.canCloseOnMath, false);
+  assert.equal(before.totalUnaccountedBase, 16800);
+
+  const clientRequestId = `quarantine-scan:${recall.recallId}:FG-2291-B1:Depot B`;
+  const first = recordMovementService(plant, {
+    clientRequestId,
+    lotId: "FG-2291-B1",
+    movementType: "QUARANTINED",
+    quantity: 16800,
+    unit: "tablets",
+    location: "Depot B",
+    note: "Quarantine scan verified at Depot B",
+    actor: "jira-qa-console",
+  });
+  assert.equal(first.deduplicated, false);
+
+  const second = recordMovementService(plant, {
+    clientRequestId,
+    lotId: "FG-2291-B1",
+    movementType: "QUARANTINED",
+    quantity: 16800,
+    unit: "tablets",
+    location: "Depot B",
+    note: "Quarantine scan retry",
+    actor: "jira-qa-console",
+  });
+  assert.equal(second.deduplicated, true);
+
+  const after = massBalanceService(plant, { recallId: recall.recallId });
+  assert.equal(after.totalUnaccountedBase, 0);
+  assert.equal(after.overallAccountedPct, 100);
+  assert.equal(after.canCloseOnMath, true);
+});

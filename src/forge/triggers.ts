@@ -2,6 +2,7 @@ import api, { route } from "@forge/api";
 import { Queue } from "@forge/events";
 import { loadOrSeedPlantState, savePlantState } from "./storage";
 import { updateHoldTaskService } from "../engine/service";
+import type { PlantState } from "../engine/types";
 
 const holdQueue = new Queue({ key: "hold-fanout-queue" });
 
@@ -14,34 +15,41 @@ export async function enqueueHoldFanout(recallId: string, projectKey?: string): 
 }
 
 /**
- * Asynchronous queue consumer that fans out depot hold alerts to Jira work items
- * when a Jira project is available, safely ignoring sites with zero projects.
+ * Synchronously creates Jira Tasks (`[RecallDrill <recallId>] Hold <lotId> at <location>`)
+ * for unlinked hold tasks up to `limit`, recording their Jira issue keys on `state`.
  */
-export async function holdFanoutConsumer(event: any) {
-  const payload = event?.body ?? event ?? {};
-  const recallId = String(payload.recallId ?? "");
-  if (!recallId) return;
-
-  const state = await loadOrSeedPlantState();
+export async function syncHoldIssuesInJira(
+  state: PlantState,
+  recallId: string,
+  requestedProjectKey?: string,
+  limit = 3,
+): Promise<{ createdKeys: string[]; projectKey: string }> {
   const recall = state.recalls[recallId];
-  if (!recall) return;
+  if (!recall) {
+    return { createdKeys: [], projectKey: requestedProjectKey ?? "" };
+  }
 
-  let projectKey = payload.projectKey ? String(payload.projectKey) : "";
+  let projectKey = requestedProjectKey ? String(requestedProjectKey).trim() : "";
   if (!projectKey) {
     try {
-      const projResp = await api.asApp().requestJira(route`/rest/api/3/project/search?maxResults=1`);
+      const projResp = await api
+        .asApp()
+        .requestJira(route`/rest/api/3/project/search?maxResults=1`);
       if (projResp.ok) {
         const projJson = (await projResp.json()) as any;
         projectKey = String(projJson?.values?.[0]?.key ?? "");
       }
     } catch {
-      return;
+      return { createdKeys: [], projectKey: "" };
     }
   }
-  if (!projectKey) return;
+  if (!projectKey) {
+    return { createdKeys: [], projectKey: "" };
+  }
 
+  const createdKeys: string[] = [];
   let changed = false;
-  for (const task of recall.holdTasks.slice(0, 6)) {
+  for (const task of recall.holdTasks.slice(0, limit)) {
     if (task.jiraIssueKey) continue;
     try {
       const resp = await api.asApp().requestJira(route`/rest/api/3/issue`, {
@@ -72,7 +80,9 @@ export async function holdFanoutConsumer(event: any) {
       });
       if (resp.ok) {
         const created = (await resp.json()) as any;
-        task.jiraIssueKey = String(created.key);
+        const key = String(created.key);
+        task.jiraIssueKey = key;
+        createdKeys.push(key);
         changed = true;
       }
     } catch {
@@ -83,6 +93,19 @@ export async function holdFanoutConsumer(event: any) {
   if (changed) {
     await savePlantState(state);
   }
+  return { createdKeys, projectKey };
+}
+
+/**
+ * Asynchronous queue consumer that fans out depot hold alerts to Jira work items
+ * when a Jira project is available, safely ignoring sites with zero projects.
+ */
+export async function holdFanoutConsumer(event: any) {
+  const payload = event?.body ?? event ?? {};
+  const recallId = String(payload.recallId ?? "");
+  if (!recallId) return;
+  const state = await loadOrSeedPlantState();
+  await syncHoldIssuesInJira(state, recallId, payload.projectKey, 6);
 }
 
 /**
