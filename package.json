@@ -1,0 +1,26 @@
+{
+  "name": "recalldrill-codegeist-2026",
+  "version": "1.0.0",
+  "description": "Zero-egress pharma lot genealogy and mass-balance mock-recall engine for Atlassian Forge (Codegeist 2026).",
+  "license": "Apache-2.0",
+  "author": "Prince Jain",
+  "private": true,
+  "scripts": {
+    "test": "npx tsx --test tests/engine.test.ts",
+    "typecheck": "npx tsc --noEmit",
+    "build:ui": "cd static/console && npm run build",
+    "lint": "npx forge lint"
+  },
+  "dependencies": {
+    "@forge/api": "^6.0.0",
+    "@forge/events": "^2.0.0",
+    "@forge/kvs": "^1.0.0",
+    "@forge/resolver": "^1.6.0"
+  },
+  "devDependencies": {
+    "@forge/cli": "latest",
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.7.0"
+  }
+}

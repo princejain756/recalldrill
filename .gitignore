@@ -1,0 +1,7 @@
+node_modules/
+dist/
+static/console/dist/
+.superteam/
+*.log
+.DS_Store
+.env
